@@ -430,6 +430,7 @@ def build_storyboard(
     cell_h=DEFAULT_CELL_H,
     cut_threshold=DEFAULT_CUT_THRESHOLD,
     tmp_dir=None,
+    local_ocr=True,
 ):
     """构建分镜宫格图与时间码清单。
 
@@ -438,6 +439,7 @@ def build_storyboard(
       sample_fps   密集抽帧率（镜头检测用，越高越精细，默认 1fps）
       grid_cols/rows  宫格行列数，决定代表帧数量上限
       cell_w/cell_h   宫格每格分辨率（喂给视觉模型）
+      local_ocr    用本地 OCR 复核文字；关闭时仍保留宫格和原帧裁切
 
     返回 dict：
       grid_path   宫格图路径（None 表示失败）
@@ -474,9 +476,11 @@ def build_storyboard(
         selected, int(cell_w), int(cell_h), int(grid_cols), int(grid_rows), tmp_dir,
         source_complete=all(hires),
     )
-    # OCR只用原尺寸帧；抽取失败的低清检测帧不能被当成可靠文字来源。
-    from .storyboard_text import read_storyboard_text
-    ocr = read_storyboard_text(hires)
+    ocr = None
+    if local_ocr:
+        # OCR只用原尺寸帧；抽取失败的低清检测帧不能被当成可靠文字来源。
+        from .storyboard_text import read_storyboard_text
+        ocr = read_storyboard_text(hires)
 
     # 时间码清单
     manifest_lines = []

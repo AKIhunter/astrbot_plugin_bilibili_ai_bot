@@ -1,6 +1,12 @@
-# astrbot_plugin_bilibili_ai_bot
+<div align="center">
+
+# BiliBot · B站 AI Bot
 
 ![BiliBot](.github/img/Banner.png)
+
+[![版本 2.3.3](https://img.shields.io/badge/version-2.3.3-blue)](CHANGELOG.md)
+
+</div>
 
 B站 AI Bot 插件 for [AstrBot](https://github.com/AstrBotDevs/AstrBot) — 让你的 AI 角色在 B 站评论区”活”起来。
 
@@ -31,6 +37,7 @@ B站 AI Bot 插件 for [AstrBot](https://github.com/AstrBotDevs/AstrBot) — 让
 
 - **主动看视频** — 从关注更新、关键词搜索、视频池三条路径均衡选片，再评价、点赞 / 投币 / 收藏 / 关注 / 评论
 - **边看边听、按时间记** — 视频模型看画面也听声音，按「[分:秒] 看到的、听到的」记下来；主动评论落在具体的一段、一句话上，可以写段评或补充知识，写之前能让视频模型回头看某一段。视频模型和写评论的是同一个模型时，看完直接写评论（v2.3.0）
+- **分镜识图** — 复用专用图片识别模型，一次分析宫格画面和清晰文字；识别结果按采样帧归回原视频时间。见[分镜配置与回退](docs/storyboard.md)。
 - **一周分区口味** — 最近 7 天按分区汇总观看数和平均评分，交给 Bot 决定搜索词和标题筛选；仍允许自由探索其他内容
 - **来源按当天数量均分** — 当天第 1 个取关注、第 2 个取搜索、第 3 个取视频池、第 4 个再回关注；分多次触发也承接当天进度，缺少候选时自动补位
 - **给主人分享视频** — Bot 觉得某个视频适合主人时，可通过 B站私信发送推荐语和视频链接；也可改为评论区 @，或两者都发
@@ -230,7 +237,7 @@ git clone https://github.com/chenluQwQ/astrbot_plugin_bilibili_ai_bot
 |`EMBED_MODEL`                |可选|Embedding 模型名，默认 `BAAI/bge-m3`                                       |
 |`VIDEO_VISION_PROVIDER_ID`   |可选|视频分析优先走 AstrBot 模型提供商，失败会退回独立 API                                    |
 |`VIDEO_VISION_API_KEY`       |可选|视频分析视觉模型 API Key                                                     |
-|`IMAGE_VISION_PROVIDER_ID`   |可选|图片识别优先走 AstrBot 模型提供商，失败会退回独立 API                                    |
+|`IMAGE_VISION_PROVIDER_ID`   |可选|图片识别优先用 AstrBot 提供商；普通图片失败可退回独立 API，分镜按[分镜规则](docs/storyboard.md)回退|
 |`IMAGE_VISION_API_KEY`       |可选|图片识别视觉模型 API Key                                                     |
 |`IMAGE_GEN_BACKEND`          |可选|图片生成后端：`openai` / `novelai`；默认 `openai`                              |
 |`IMAGE_GEN_API_KEY`          |可选|图片生成 API Key；NovelAI 填 Persistent API Token                            |
@@ -474,14 +481,14 @@ core/
 - 修改本插件并通过网络向他人提供服务（例如部署成公开 Bot）时，需要向使用者提供修改后的完整源代码。
 - `assets/fonts/` 中的字体按其自带的 [SIL Open Font License](assets/fonts/OFL.txt) 授权。
 
-## 2.3.2 更新日志
+## 📜 2.3.3 更新日志
 
-预置与边界修复的用法见[本版说明](docs/stability-2.3.2.md)，变化见[更新日志](CHANGELOG.md)。
+配置专用图片模型后，分镜识图不再运行本地 OCR。现有配置无需迁移。详见[分镜配置与回退](docs/storyboard.md)和[更新日志](CHANGELOG.md)。
 
-## 第一次使用与兼容性
+## 🚀 第一次使用与兼容性
 
 沿用上方安装与配置步骤；升级保留账号、模型和历史数据，先备份后更新。
 
-## 常见问题与使用指令
+## ❓ 常见问题与使用指令
 
-视频下载、分镜与文字不足时的降级行为见[本版说明](docs/stability-2.3.2.md)。命令与配置入口沿用上方使用指南。
+视频下载保护见[视频边界说明](docs/stability-2.3.2.md)，分镜的模型选择及失败回退见[分镜配置与回退](docs/storyboard.md)。命令与配置入口沿用上方使用指南。

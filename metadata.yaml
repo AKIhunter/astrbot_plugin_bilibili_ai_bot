@@ -1,8 +1,13 @@
 name: astrbot_plugin_bilibili_ai_bot
 display_name: B站 AI Bot
-desc: B站评论/私信自动回复、好感度系统、语义记忆、主动看视频、动态发布、联网查询
+desc: >-
+  支持 B 站评论与私信回复、好感度与语义记忆；
+  能主动看片、发布动态，并按需查询网络资料。
 short_desc: 在 B 站回复互动、主动看片并维护角色记忆。
-version: 2.3.2
+help: >-
+  在 AstrBot 插件配置中绑定 B 站账号并选择模型；
+  用 /bili状态 查看运行状态，用 /bili解析 分析视频链接。
+version: 2.3.3
 author: chenluQwQ,claude
 repo: https://github.com/AKIhunter/astrbot_plugin_bilibili_ai_bot
 tags:

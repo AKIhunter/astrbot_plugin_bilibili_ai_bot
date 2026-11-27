@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime
+import hashlib
 import importlib.util
 import sys
 import tempfile
@@ -43,6 +44,7 @@ def _load_weekly_module(temp_dir):
         "MEMORY_SYNC_STATE_FILE",
     ):
         setattr(config, name, str(Path(temp_dir) / f"{name.lower()}.json"))
+    config.DATA_DIR = str(Path(temp_dir) / "data")
     config.TEMP_IMAGE_DIR = str(Path(temp_dir) / "images")
     sys.modules[config_name] = config
 
@@ -190,18 +192,57 @@ class WeeklySummaryTests(unittest.TestCase):
         self.assertIsNone(path)
 
     def test_bundled_cjk_font_is_a_valid_fallback(self):
-        bundled = ROOT / "assets" / "fonts" / "NotoSansSC-VF.otf"
-        self.assertTrue(bundled.is_file())
-        self.assertTrue(self.bot.summary_image._weekly_font_has_chinese(str(bundled)))
+        from PIL import Image
 
+        renderer = self.bot.summary_image
+        cache_dir = Path(self.temp_dir.name) / "data" / "font_cache"
+        has_chinese = renderer._weekly_font_has_chinese
         self.bot.config = {}
-        with mock.patch.object(
-            self.bot.summary_image,
-            "_weekly_font_has_chinese",
-            side_effect=lambda path: Path(path) == bundled,
-        ):
-            selected = self.bot.summary_image._find_weekly_font()
-        self.assertEqual(Path(selected), bundled)
+        with mock.patch.object(renderer, "_weekly_font_has_chinese",
+                               side_effect=lambda path: Path(path).parent == cache_dir and has_chinese(path)):
+            self.assertFalse(cache_dir.exists())
+            font_path = Path(renderer._find_weekly_font())
+            self.assertEqual(font_path.parent, cache_dir)
+            with font_path.open("rb") as unpacked:
+                self.assertEqual(
+                    hashlib.file_digest(unpacked, "sha256").hexdigest(),
+                    "d13ed01ec8aa45d6178999b648e96fb92150683e9f8e2a581f2acf208dcbe44b",
+                )
+            self.assertEqual(Path(renderer._find_weekly_font(bold=True)), font_path)
+            sample = "周报"
+            regular = renderer._load_weekly_font(28).getmask(sample)
+            bold = renderer._load_weekly_font(28, bold=True).getmask(sample)
+            self.assertNotEqual(bytes(regular), bytes(bold))
+            image_path = renderer._render_weekly_summary_image("📌 本周切片\n这里应该显示中文。")
+            with Image.open(image_path) as rendered:
+                self.assertEqual(rendered.format, "PNG")
+                rendered.verify()
+            self.assertEqual(list(cache_dir.iterdir()), [font_path])
+            font_path.unlink()
+            self.assertEqual(Path(renderer._find_weekly_font()), font_path)
+            self.assertTrue(has_chinese(str(font_path)))
+
+    def test_configured_font_skips_bundled_extraction(self):
+        font_path = Path(self.temp_dir.name) / "custom.otf"
+        font_path.touch()
+        self.bot.config = {"SUMMARY_CJK_FONT_PATH": str(font_path)}
+        renderer = self.bot.summary_image
+        with mock.patch.object(renderer, "_weekly_font_has_chinese", return_value=True), \
+             mock.patch.object(renderer, "_materialize_bundled_weekly_font") as extract:
+            self.assertEqual(Path(renderer._find_weekly_font()), font_path)
+            extract.assert_not_called()
+
+    def test_unwritable_font_cache_can_retry(self):
+        renderer = self.bot.summary_image
+        cache_dir = Path(self.temp_dir.name) / "data" / "font_cache"
+        cache_dir.parent.mkdir()
+        cache_dir.touch()  # 用普通文件挡住目录创建，所有平台都能复现。
+        has_chinese = renderer._weekly_font_has_chinese
+        with mock.patch.object(renderer, "_weekly_font_has_chinese",
+                               side_effect=lambda path: Path(path).parent == cache_dir and has_chinese(path)):
+            self.assertIsNone(renderer._find_weekly_font())
+            cache_dir.unlink()
+            self.assertTrue(Path(renderer._find_weekly_font()).is_file())
 
     def test_structured_daily_summary_keeps_video_signals_without_private_text(self):
         data = self.bot.activity_digest._empty_activity_data()

@@ -180,7 +180,7 @@ git clone https://github.com/chenluQwQ/astrbot_plugin_bilibili_ai_bot
 
 安装完成后在终端直接执行 `ffmpeg -version`、`ffprobe -version` 能正常返回版本号即可。
 
-周报/日报图片无需另装中文字体。插件会优先使用系统里的微软雅黑、Noto CJK、思源黑体或文泉驿，并自带一份 Noto Sans SC 作为 Linux 兜底。只有想替换字体样式时，才需要在 `SUMMARY_CJK_FONT_PATH` 中填写 `.ttf` / `.otf` / `.ttc` 文件的绝对路径；所有字体都不可用时会自动退回文字总结，不会发送满是方框的图片。
+周报/日报图片无需另装中文字体。插件会优先使用系统里的微软雅黑、Noto CJK、思源黑体或文泉驿。没有可用字体时，首次生成总结图片会把自带的 Noto Sans SC 解压到插件数据目录的 `font_cache`，以后可直接使用，无需联网。想替换字体样式时，可在 `SUMMARY_CJK_FONT_PATH` 中填写 `.ttf` / `.otf` / `.ttc` 文件的绝对路径；所有字体都不可用时会自动退回文字总结。
 
 > 💡 `yt-dlp` 已经作为 Python 包写在 `requirements.txt` 里，`pip install` 时会自动安装并注册命令，**不需要单独装**。
 
@@ -483,7 +483,7 @@ core/
 
 ## 📜 2.3.3 更新日志
 
-配置专用图片模型后，分镜识图不再运行本地 OCR。现有配置无需迁移。详见[分镜配置与回退](docs/storyboard.md)和[更新日志](CHANGELOG.md)。
+配置专用图片模型后，分镜识图不再运行本地 OCR。无损压缩兜底中文字体，安装包符合市场体积要求。现有配置无需迁移。详见[分镜配置与回退](docs/storyboard.md)和[更新日志](CHANGELOG.md)。
 
 ## 🚀 第一次使用与兼容性
 

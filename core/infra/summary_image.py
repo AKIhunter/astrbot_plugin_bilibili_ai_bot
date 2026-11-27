@@ -1,15 +1,23 @@
 """把总结文字画成图片：找字体、排版、渲染。不管内容也不管发到哪。"""
 from __future__ import annotations
 
+import gzip
 import os
 import re
+import tempfile
 import time
+import zlib
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from astrbot.api import logger
 
-from ..config import TEMP_IMAGE_DIR
+from ..config import DATA_DIR, TEMP_IMAGE_DIR
 from .host_view import HostView
+
+_BUNDLED_FONT_NAME = "NotoSansSC-VF.otf"
+_BUNDLED_FONT_SIZE = 15_054_748
+_BUNDLED_FONT_REVISION = "d13ed01ec8aa45d6"  # 原 OTF 的 SHA-256 前缀
 
 
 class SummaryImage(HostView):
@@ -49,6 +57,43 @@ class SummaryImage(HostView):
         except Exception:
             return False
 
+    @staticmethod
+    def _materialize_bundled_weekly_font():
+        """首次兜底时流式解压，保留一个供 Pillow 按路径读取的缓存。"""
+        source = Path(__file__).resolve().parents[2] / "assets" / "fonts" / f"{_BUNDLED_FONT_NAME}.gz"
+        cache_dir = Path(DATA_DIR) / "font_cache"
+        target = cache_dir / f"{_BUNDLED_FONT_REVISION}-{_BUNDLED_FONT_NAME}"
+        pending = None
+        try:
+            if target.is_file() and target.stat().st_size == _BUNDLED_FONT_SIZE:
+                return str(target)
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            with gzip.open(source, "rb") as compressed, tempfile.NamedTemporaryFile(
+                dir=cache_dir, suffix=".tmp", delete=False,
+            ) as output:
+                pending = Path(output.name)
+                size = 0
+                while chunk := compressed.read(64 * 1024):
+                    size += len(chunk)
+                    if size > _BUNDLED_FONT_SIZE:
+                        raise ValueError("字体解压后超出预期大小")
+                    output.write(chunk)
+                if size != _BUNDLED_FONT_SIZE:
+                    raise ValueError("字体解压后大小不符")
+            # 同目录原子替换，渲染任务不会读到半写的字体。
+            pending.replace(target)
+            pending = None
+            return str(target)
+        except (OSError, EOFError, ValueError, zlib.error) as exc:
+            logger.warning("[BiliBot] 兜底中文字体不可用: %s", exc)
+            return None
+        finally:
+            if pending is not None:
+                try:
+                    pending.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
     def _find_weekly_font(self, bold=False):
         """寻找并验证可渲染中文的字体；没有字体时返回 None。"""
         config = getattr(self, "config", {}) or {}
@@ -60,8 +105,9 @@ class SummaryImage(HostView):
         if not isinstance(cache, dict):
             cache = {}
             self._weekly_font_path_cache = cache
-        if cache_key in cache:
-            return cache[cache_key]
+        cached = cache.get(cache_key)
+        if cached and os.path.isfile(cached):
+            return cached
 
         candidates = []
 
@@ -114,18 +160,16 @@ class SummaryImage(HostView):
         for path in sorted(discovered, key=lambda item: ("bold" not in item.lower(), item.lower())):
             _add(path)
 
-        # 插件自带的 OFL 字体放在所有系统候选之后，只作为最终兜底。
-        bundled_font = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
-            "assets", "fonts", "NotoSansSC-VF.otf",
-        )
-        _add(bundled_font)
-
         for path in candidates:
             if os.path.isfile(path) and self._weekly_font_has_chinese(path):
                 cache[cache_key] = path
                 return path
-        cache[cache_key] = None
+        # 只有所有配置和系统候选均不可用时，才解压自带的 OFL 字体。
+        bundled_font = self._materialize_bundled_weekly_font()
+        if bundled_font and self._weekly_font_has_chinese(bundled_font):
+            cache[cache_key] = bundled_font
+            return bundled_font
+        cache.pop(cache_key, None)
         return None
 
     def _load_weekly_font(self, size, bold=False):

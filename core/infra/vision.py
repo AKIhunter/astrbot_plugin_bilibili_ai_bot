@@ -47,6 +47,9 @@ _UNAVAILABLE_HINTS = (
 )
 _TOO_LARGE_HINTS = ("too large", "payload", "413", "exceeds", "limit exceeded", "过长", "过大")
 
+# 单次视觉请求的兜底时限；分镜 8000 输出在实测吞吐下最坏约 164 秒。
+DEFAULT_VISION_TIMEOUT_SECONDS = 240
+
 
 def classify_vision_rejection(exc):
     """把视觉调用的失败归成 unsupported / unavailable / too_large / other。
@@ -191,6 +194,13 @@ class Vision:
             self._image_vision_client = AsyncOpenAI(api_key=api_key, base_url=base_url, **openai_proxy_kwargs(self.config))
         return self._image_vision_client
 
+    def _vision_timeout_seconds(self):
+        """单次视觉请求时限；配置缺省时用 240 秒。"""
+        try:
+            return self.settings.int("VISION_REQUEST_TIMEOUT_SECONDS", minimum=30, maximum=600)
+        except KeyError:
+            return DEFAULT_VISION_TIMEOUT_SECONDS
+
     async def _vision_call(self, client, model, content_parts, max_tokens=250, system_prompt=""):
         """通用视觉模型调用。``system_prompt``：看完直接写评论时带上人设。"""
         set_call_diagnostic(reason="视觉模型返回空内容", model=safe_detail(model, self.config, 100))
@@ -201,6 +211,7 @@ class Vision:
                 model=model,
                 messages=messages,
                 max_tokens=max_tokens,
+                timeout=self._vision_timeout_seconds(),
             )
             return resp.choices[0].message.content.strip() if resp.choices else None
         except Exception as e:
@@ -262,13 +273,18 @@ class Vision:
         set_call_diagnostic(reason="视觉提供商未配置" if not provider_id else "视觉模型返回空内容", provider=safe_detail(provider_id, self.config, 100))
         if not provider_id:
             return None
+        timeout = self._vision_timeout_seconds()
         try:
             kwargs = {"chat_provider_id": provider_id, "prompt": content_parts, "max_tokens": max_tokens}
             if system_prompt:
                 kwargs["system_prompt"] = system_prompt
-            resp = await self.context.llm_generate(**kwargs)
+            resp = await asyncio.wait_for(self.context.llm_generate(**kwargs), timeout=timeout)
             if resp and resp.completion_text:
                 return resp.completion_text.strip()
+        except asyncio.TimeoutError:
+            reason = f"视觉模型 {timeout} 秒内没有完成"
+            set_call_diagnostic(reason=reason, provider=safe_detail(provider_id, self.config, 100))
+            logger.warning(f"[BiliBot] AstrBot 多模态 provider 调用超时：{reason}")
         except Exception as e:
             reject = classify_vision_rejection(e)
             reason = exception_detail(e, self.config)

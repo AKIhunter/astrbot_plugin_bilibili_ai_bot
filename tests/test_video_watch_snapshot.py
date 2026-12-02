@@ -258,7 +258,7 @@ SCENES = {
     # 多段
     "segments/consolidated": (ANALYZE, (INFO,), dict(config=VISION, segments=2, multimodal=[seg("一段"), seg("二段")], summary=["汇总", "整合"])),
     "segments/consolidation_empty_joins": (ANALYZE, (INFO,), dict(config=VISION, segments=2, multimodal=[seg("一段"), seg("二段")], summary=["", "整合"])),
-    "segments/one_fails_is_partial": (ANALYZE, (INFO,), dict(config=VISION, segments=2, multimodal=[None, seg("二段")], summary="整合")),
+    "segments/one_fails_is_partial": (ANALYZE, (INFO,), dict(config=VISION, segments=2, multimodal=[None, None, seg("二段")], summary="整合")),
     "segments/long_video_is_partial": (ANALYZE, ({**INFO, "duration": 9000},), dict(config=VISION, multimodal=seg("画面"), summary="整合")),
     "segments/partial_prefix_restored": (ANALYZE, ({**INFO, "duration": 9000},), dict(config=VISION, multimodal=seg("画面"), summary="没有前缀的整合")),
     "segments/all_fail": (ANALYZE, (INFO,), dict(config=VISION, segments=2, multimodal=None)),

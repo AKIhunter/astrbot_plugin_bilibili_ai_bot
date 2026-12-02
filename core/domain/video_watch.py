@@ -453,7 +453,7 @@ UP主：{video_info.get('up_name') or video_info.get('owner_name', '未知')}
             return self._configured_vision_route("IMAGE_VISION")
         return None
 
-    _SEGMENT_MAX_TOKENS = 2500
+    _SEGMENT_MAX_TOKENS = 8000
     _WATCH_TEXT_LIMIT = 3500
 
     async def _analyze_video_media(self, video_info):
@@ -768,17 +768,34 @@ UP主：{video_info.get('up_name') or video_info.get('owner_name', '未知')}
             image_route = self._storyboard_image_route()
             vision_key = self._video_direct_key(provider_id, model, fmt)
             if fmt != "none" and not (image_route and self._video_vision_dead_reason(vision_key)):
-                direct = await self._try_video_direct(
-                    seg_path, text_prompt, fmt, provider_id, client, model, video_info, label,
-                    system_prompt=system_prompt,
-                )
-                if direct:
-                    try:
-                        return {**parse_segment_watch(direct, offset, length, with_comment=bool(comment)), "mode": "direct"}
-                    except VideoTimelineError as exc:
-                        media_failure(video_info, "video_model", f"视频模型的记录格式不对: {exc}", self.config)
-                        logger.warning(f"[BiliBot] 📹 视频模型记录格式校验不过{label}: {exc}（回复 {len(direct)} 字）")
+                direct_invalid_json = False
+                for attempt in range(2):
+                    direct = await self._try_video_direct(
+                        seg_path, text_prompt, fmt, provider_id, client, model, video_info, label,
+                        system_prompt=system_prompt,
+                    )
+                    if direct:
+                        try:
+                            return {**parse_segment_watch(direct, offset, length, with_comment=bool(comment)), "mode": "direct"}
+                        except VideoTimelineError as exc:
+                            if str(exc) == "invalid_json" and attempt == 0:
+                                direct_invalid_json = True
+                                logger.warning(
+                                    f"[BiliBot] 📹 视频模型返回 invalid_json{label}，重试一次"
+                                )
+                                continue
+                            media_failure(video_info, "video_model", f"视频模型的记录格式不对: {exc}", self.config)
+                            logger.warning(f"[BiliBot] 📹 视频模型记录格式校验不过{label}: {exc}（回复 {len(direct)} 字）")
+                            return None
+                    if direct_invalid_json:
+                        media_failure(video_info, "video_model", "视频模型重试后仍未返回可解析内容", self.config)
                         return None
+                    detail = get_call_diagnostic()
+                    rejection = detail.get("rejection") or ""
+                    if attempt == 0 and rejection not in {"unavailable", "unsupported", "too_large"}:
+                        logger.warning(f"[BiliBot] 📹 视频模型本次空正文{label}，重试一次")
+                        continue
+                    break
                 if not image_route and self._video_vision_dead_reason(vision_key):
                     # 鉴权失败、模型不存在：换成截帧也是同一个模型，不再多调一次。
                     return None
@@ -799,18 +816,6 @@ UP主：{video_info.get('up_name') or video_info.get('owner_name', '未知')}
             if storyboard:
                 # 宫格图与分镜时间码已经在 content 里，不能再按逐帧路径重建或清空。
                 frame_content, board = storyboard
-                if model_text:
-                    if separate_image_route:
-                        comment, extra = None, {}
-                    if image_route[0] == "provider":
-                        result = await self.vision._astrbot_multimodal_generate(
-                            image_route[1], frame_content, max_tokens=self._SEGMENT_MAX_TOKENS, **extra)
-                    else:
-                        result = await self.vision._vision_call(
-                            self.vision._get_image_vision_client(), image_route[2], frame_content,
-                            max_tokens=self._SEGMENT_MAX_TOKENS, **extra)
-                else:
-                    result = await self.vision._astrbot_multimodal_generate(provider_id, frame_content, max_tokens=1500, **extra)
             else:
                 if image_route and (self._video_vision_dead_reason(vision_key) or not (provider_id or (client and model))):
                     media_failure(video_info, "frames", "未生成分镜，且没有可用的视频模型分析逐帧截图", self.config)
@@ -833,27 +838,57 @@ UP主：{video_info.get('up_name') or video_info.get('owner_name', '未知')}
                 frame_prompt = text_prompt.replace(hears, "这次只有几张截图，听不到声音，audio 写「听不到」。")
                 # 只发图模型会返回空内容，这里必须把文字提示和字幕一起带上。
                 frame_content.append({"type": "text", "text": f"{frame_prompt}\n\n截图：{'；'.join(notes)}。{subtitle}"})
-                result = await self.vision._astrbot_multimodal_generate(provider_id, frame_content, max_tokens=self._SEGMENT_MAX_TOKENS, **extra)
-            if not model_text and not result and client and model:
-                result = await self.vision._vision_call(client, model, frame_content, max_tokens=self._SEGMENT_MAX_TOKENS, **extra)
-            if not result:
-                detail = get_call_diagnostic()
-                if not model_text and (detail.get("rejection") or "") == "unavailable":
-                    # 连图都不让看，剩下的片段也没必要逐段重试。
-                    self._mark_video_vision_dead(
-                        vision_key,
-                        detail.get("reason") or "视觉模型不可用",
-                    )
-                media_failure(video_info, "frame_model", detail.get("reason") or "截帧模型返回空内容", self.config)
-                return None
-            try:
-                parsed = (parse_storyboard_watch(result, board, offset, length, with_comment=bool(comment), model_text=model_text)
-                          if board else parse_segment_watch(result, offset, length, with_comment=bool(comment)))
-                return {**parsed, "mode": "frames"}
-            except VideoTimelineError as exc:
-                media_failure(video_info, "frame_model", f"截图记录格式不对: {exc}", self.config)
-                logger.warning(f"[BiliBot] 📹 截图记录格式校验不过{label}: {exc}")
-                return None
+            if model_text and separate_image_route:
+                comment, extra = None, {}
+            frame_max_tokens = 1500 if storyboard and not model_text else self._SEGMENT_MAX_TOKENS
+
+            async def _call_frame_model():
+                """同一段的一次视觉调用；重试时复用同一份宫格图和提示词。"""
+                if model_text:
+                    if image_route[0] == "provider":
+                        return await self.vision._astrbot_multimodal_generate(
+                            image_route[1], frame_content, max_tokens=self._SEGMENT_MAX_TOKENS, **extra)
+                    return await self.vision._vision_call(
+                        self.vision._get_image_vision_client(), image_route[2], frame_content,
+                        max_tokens=self._SEGMENT_MAX_TOKENS, **extra)
+                result = await self.vision._astrbot_multimodal_generate(
+                    provider_id, frame_content, max_tokens=frame_max_tokens, **extra)
+                if not result and client and model:
+                    result = await self.vision._vision_call(
+                        client, model, frame_content, max_tokens=self._SEGMENT_MAX_TOKENS, **extra)
+                return result
+
+            def _parse_frame_model(raw):
+                return (
+                    parse_storyboard_watch(raw, board, offset, length, with_comment=bool(comment), model_text=model_text)
+                    if board
+                    else parse_segment_watch(raw, offset, length, with_comment=bool(comment))
+                )
+
+            for attempt in range(2):
+                result = await _call_frame_model()
+                if not result:
+                    detail = get_call_diagnostic()
+                    reason = detail.get("reason") or "截帧模型返回空内容"
+                    rejection = detail.get("rejection") or ""
+                    if attempt == 0 and rejection not in {"unavailable", "unsupported", "too_large"}:
+                        logger.warning(f"[BiliBot] 📹 视觉模型第{attempt + 1}次返回空正文{label}，重试一次")
+                        continue
+                    if not model_text and rejection == "unavailable":
+                        # 连图都不让看，剩下的片段也没必要逐段重试。
+                        self._mark_video_vision_dead(vision_key, reason)
+                    media_failure(video_info, "frame_model", reason, self.config)
+                    return None
+                try:
+                    parsed = _parse_frame_model(result)
+                    return {**parsed, "mode": "frames"}
+                except VideoTimelineError as exc:
+                    if str(exc) == "invalid_json" and attempt == 0:
+                        logger.warning(f"[BiliBot] 📹 截图记录第{attempt + 1}次 invalid_json{label}，重试一次")
+                        continue
+                    media_failure(video_info, "frame_model", f"截图记录格式不对: {exc}", self.config)
+                    logger.warning(f"[BiliBot] 📹 截图记录格式校验不过{label}: {exc}")
+                    return None
         except Exception as e:
             media_failure(video_info, "segment", exception_detail(e, self.config), self.config)
             logger.warning(f"[BiliBot] 片段分析失败{label}: {exception_detail(e, self.config)}")

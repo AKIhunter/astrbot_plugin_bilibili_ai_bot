@@ -2252,6 +2252,14 @@
       "step": 1
     }
   },
+  "VISION_REQUEST_TIMEOUT_SECONDS": {
+    "description": "【视觉模型】视觉请求单次超时（秒）",
+    "type": "int",
+    "default": 240,
+    "min": 30,
+    "max": 600,
+    "hint": "视频分镜和图片识别单次请求的最长等待时间。单段输出上限 8000 时建议 240；多 API 路由的 request_timeout_seconds 要不小于这个值，route_timeout_seconds 要更大，否则会先被路由截断。"
+  },
   "VIDEO_SEGMENT_MINUTES": {
     "description": "【视觉模型】长视频每段几分钟",
     "type": "int",

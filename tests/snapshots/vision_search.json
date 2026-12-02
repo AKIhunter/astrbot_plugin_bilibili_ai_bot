@@ -1039,7 +1039,8 @@
        "role": "user"
       }
      ],
-     "model": "m"
+     "model": "m",
+     "timeout": 240
     }
    }
   ],
@@ -1137,7 +1138,8 @@
        "role": "user"
       }
      ],
-     "model": "m"
+     "model": "m",
+     "timeout": 240
     }
    }
   ],
@@ -1185,7 +1187,8 @@
        "role": "user"
       }
      ],
-     "model": "m"
+     "model": "m",
+     "timeout": 240
     }
    }
   ],

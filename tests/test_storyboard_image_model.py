@@ -96,12 +96,14 @@ def test_image_model_reads_board_and_text_in_one_call(isolated_board, route, sam
         api.assert_not_called()
         kwargs = provider.await_args.kwargs
         assert kwargs["chat_provider_id"] == "images"
+        assert kwargs["max_tokens"] == 8000
         assert kwargs.get("system_prompt") == ("当前人设" if same_as_video else None)
         content = kwargs["prompt"]
     else:
         api.assert_awaited_once()
         provider.assert_not_called()
         assert api.await_args.kwargs["model"] == "image-model"
+        assert api.await_args.kwargs["max_tokens"] == 8000
         messages = api.await_args.kwargs["messages"]
         assert [message["role"] for message in messages] == ["user"]
         content = messages[0]["content"]
@@ -145,12 +147,94 @@ def test_image_model_failure_never_falls_back_to_ocr(isolated_board, raw):
     video_info = {"bvid": "BV1234567890", "duration": 30}
     assert asyncio.run(watch._analyze_video_with_vision_inner(video_info)) == "字幕回退"
     assert video_info["analysis_basis"] == "subtitles"
-    provider.assert_awaited_once()
+    # 空正文会重试一次；格式字段错误（非 invalid_json）不重试。
+    assert provider.await_count == (2 if raw is None else 1)
     assert provider.await_args.kwargs["chat_provider_id"] == "images"
     api.assert_not_called()
     isolated_board.ocr.assert_not_called()
     watch.video_files._extract_video_frames.assert_not_called()
     assert all(not path.exists() for path in isolated_board.paths)
+
+
+def test_empty_body_retries_once_then_succeeds(isolated_board):
+    watch, provider, api = make_watch(isolated_board.video, {
+        "VIDEO_VISION_PROVIDER_ID": "video",
+        "IMAGE_VISION_PROVIDER_ID": "images",
+    })
+    provider.side_effect = [
+        SimpleNamespace(completion_text=""),
+        SimpleNamespace(completion_text=reply(frame_text=[])),
+    ]
+    result = asyncio.run(watch._analyze_single_segment(
+        str(isolated_board.video), {}, "none", "video", None, None, offset=0, length=30))
+    assert provider.await_count == 2
+    assert result["timeline"] == [(8, "坦克转动炮塔")]
+    assert result["mode"] == "frames"
+    isolated_board.ocr.assert_not_called()
+    api.assert_not_called()
+
+
+def test_invalid_json_retries_once_then_succeeds(isolated_board):
+    watch, provider, api = make_watch(isolated_board.video, {
+        "VIDEO_VISION_PROVIDER_ID": "video",
+        "IMAGE_VISION_PROVIDER_ID": "images",
+    })
+    provider.side_effect = [
+        SimpleNamespace(completion_text="这不是 JSON"),
+        SimpleNamespace(completion_text=reply(frame_text=[])),
+    ]
+    result = asyncio.run(watch._analyze_single_segment(
+        str(isolated_board.video), {}, "none", "video", None, None, offset=0, length=30))
+    assert provider.await_count == 2
+    assert result["timeline"] == [(8, "坦克转动炮塔")]
+    isolated_board.ocr.assert_not_called()
+    api.assert_not_called()
+
+
+@pytest.mark.parametrize("bad_body", ["", "这不是 JSON"])
+def test_retry_is_bounded_to_one_time(isolated_board, bad_body):
+    calls = 0
+
+    async def always_bad(**kwargs):
+        nonlocal calls
+        calls += 1
+        return SimpleNamespace(completion_text=bad_body)
+
+    watch, provider, api = make_watch(isolated_board.video, {
+        "VIDEO_VISION_PROVIDER_ID": "video",
+        "IMAGE_VISION_PROVIDER_ID": "images",
+    })
+    provider.side_effect = always_bad
+    result = asyncio.run(watch._analyze_single_segment(
+        str(isolated_board.video), {}, "none", "video", None, None, offset=0, length=30))
+    assert result is None
+    assert calls == 2
+    isolated_board.ocr.assert_not_called()
+    api.assert_not_called()
+
+
+def test_non_invalid_schema_error_does_not_retry(isolated_board):
+    watch, provider, api = make_watch(isolated_board.video, {
+        "VIDEO_VISION_PROVIDER_ID": "video",
+        "IMAGE_VISION_PROVIDER_ID": "images",
+    })
+    provider.return_value = SimpleNamespace(completion_text=reply(timeline=[]))
+    result = asyncio.run(watch._analyze_single_segment(
+        str(isolated_board.video), {}, "none", "video", None, None, offset=0, length=30))
+    assert result is None
+    assert provider.await_count == 1
+    isolated_board.ocr.assert_not_called()
+
+
+def test_vision_timeout_defaults_to_240_seconds():
+    host = SimpleNamespace(config={}, settings=Settings({}))
+    assert Vision(host)._vision_timeout_seconds() == 240
+
+
+def test_vision_timeout_reads_configured_value():
+    config = {"VISION_REQUEST_TIMEOUT_SECONDS": 300}
+    host = SimpleNamespace(config=config, settings=Settings(config))
+    assert Vision(host)._vision_timeout_seconds() == 300
 
 
 @pytest.mark.parametrize("config", [{}, {"IMAGE_VISION_API_KEY": "incomplete"}])
@@ -193,10 +277,22 @@ def test_disabling_storyboard_does_not_activate_image_model(isolated_board):
     [{"frame_id": 1, "at": 99, "texts": ["假时间"]}],
     [{"frame_id": True, "texts": ["无效编号"]}],
     [{"frame_id": 1, "texts": ["重复"]}] * 2,
-    [{"frame_id": 1, "texts": ["超过上限"] * 4}],
+    [{"frame_id": 1, "texts": ["超过上限"] * 3}],
     [{"frame_id": 1, "texts": ["说明\n另起一行"]}],
-    [{"frame_id": 1, "texts": ["长" * 161]}],
+    [{"frame_id": 1, "texts": ["长" * 81]}],
 ])
 def test_bad_model_text_is_not_written_to_timeline(frame_text):
     with pytest.raises(VideoTimelineError):
         parse_storyboard_watch(reply(frame_text=frame_text), {"selected_timestamps": [3, 8]}, model_text=True)
+
+
+def test_frame_text_two_lines_of_80_is_accepted():
+    result = parse_storyboard_watch(
+        reply(frame_text=[{"frame_id": 1, "texts": ["字" * 80, "文" * 80]}]),
+        {"selected_timestamps": [3, 8]},
+        model_text=True,
+    )
+    assert [text for _, text in result["timeline"] if "视觉模型识别" in text] == [
+        "画面文字（视觉模型识别）：「" + "字" * 80 + "」",
+        "画面文字（视觉模型识别）：「" + "文" * 80 + "」",
+    ]

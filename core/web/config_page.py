@@ -73,13 +73,27 @@ def _coerce_config_value(key: str, field: dict[str, Any], value: Any) -> Any:
     return result
 
 
+def _provider_alias(provider: Any) -> str:
+    """provider_config 里用户起的别名，按 display_name → label → name 取第一个非空值。"""
+    config = getattr(provider, "provider_config", None)
+    if config is None:
+        return ""
+    for key in ("display_name", "label", "name"):
+        value = config.get(key) if isinstance(config, dict) else getattr(config, key, None)
+        alias = str(value or "").strip()
+        if alias:
+            return alias
+    return ""
+
+
 def _provider_choices(plugin: Any) -> list[tuple[str, str]]:
     """Chat providers configured in AstrBot, as (id, label) pairs."""
     getter = getattr(app_of(plugin).astrbot_context, "get_all_providers", None)
     if not callable(getter):
         return []
-    choices = []
-    seen = set()
+    choices: list[tuple[str, str]] = []
+    positions: dict[str, int] = {}
+    aliased: set[str] = set()
     for provider in getter() or []:
         try:
             meta = provider.meta()
@@ -88,13 +102,25 @@ def _provider_choices(plugin: Any) -> list[tuple[str, str]]:
         provider_id = str(getattr(meta, "id", "") or "").strip()
         if not provider_id:
             continue
-        # 多上游插件会把同名 provider 重复注册，下拉框按 id 去重；值相同不影响选择。
-        if provider_id in seen:
-            continue
-        seen.add(provider_id)
         model = str(getattr(meta, "model", "") or "").strip()
-        # 下拉只展示模型名；provider id 仍作为 option 的值保存，无需显示前缀。
-        choices.append((provider_id, model or provider_id))
+        alias = _provider_alias(provider)
+        # 有别名时显示「别名（model）」，没有别名回退 model / provider id；
+        # provider id 仍作为 option 的值保存，不影响绑定关系。
+        if alias:
+            label = alias if not model or model == alias else f"{alias}（{model}）"
+        else:
+            label = model or provider_id
+        # 多上游插件会把同名 provider 重复注册，下拉框按 id 去重，优先保留带别名的项。
+        position = positions.get(provider_id)
+        if position is None:
+            positions[provider_id] = len(choices)
+            choices.append((provider_id, label))
+        elif alias and provider_id not in aliased:
+            choices[position] = (provider_id, label)
+        else:
+            continue
+        if alias:
+            aliased.add(provider_id)
     return choices
 
 

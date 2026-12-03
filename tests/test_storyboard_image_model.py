@@ -15,6 +15,7 @@ from core.domain.video_watch import VideoWatch
 from core.infra.vision import Vision
 from core.server_ext.media import storyboard, storyboard_text
 from core.settings import Settings
+from core.video_diagnostics import get_call_diagnostic
 from core.video_timeline import VideoTimelineError, parse_storyboard_watch
 
 
@@ -296,3 +297,142 @@ def test_frame_text_two_lines_of_80_is_accepted():
         "画面文字（视觉模型识别）：「" + "字" * 80 + "」",
         "画面文字（视觉模型识别）：「" + "文" * 80 + "」",
     ]
+
+
+@pytest.mark.parametrize("config, expected", [
+    ({}, 8000),
+    ({"VISION_SEGMENT_MAX_TOKENS": 12000}, 12000),
+    ({"VISION_SEGMENT_MAX_TOKENS": 500}, 1000),
+    ({"VISION_SEGMENT_MAX_TOKENS": 20000}, 16000),
+])
+def test_segment_max_tokens_reads_config_and_clamps(config, expected, tmp_path):
+    watch, _, _ = make_watch(tmp_path / "clip.mp4", config)
+    assert watch._segment_max_tokens() == expected
+
+
+def test_segment_max_tokens_falls_back_to_8000_without_schema_default():
+    watch = VideoWatch(SimpleNamespace(config={}, settings=Settings({}, defaults={})))
+    assert watch._segment_max_tokens() == 8000
+
+
+def test_configured_segment_max_tokens_reaches_model(isolated_board):
+    watch, provider, api = make_watch(isolated_board.video, {
+        "VIDEO_VISION_PROVIDER_ID": "video", "IMAGE_VISION_PROVIDER_ID": "images",
+        "VISION_SEGMENT_MAX_TOKENS": 12000,
+    }, reply(frame_text=[]))
+    result = asyncio.run(watch._analyze_single_segment(
+        str(isolated_board.video), {}, "none", "video", None, None, offset=0, length=30))
+    assert result["mode"] == "frames"
+    assert provider.await_args.kwargs["max_tokens"] == 12000
+    api.assert_not_called()
+
+
+def test_empty_then_invalid_json_falls_back_to_frames(isolated_board):
+    watch, provider, api = make_watch(isolated_board.video, {
+        "VIDEO_VISION_PROVIDER_ID": "video", "VIDEO_VISION_FORMAT": "openai",
+        "IMAGE_VISION_PROVIDER_ID": "images",
+    })
+    provider.side_effect = [
+        SimpleNamespace(completion_text=""),
+        SimpleNamespace(completion_text="这不是 JSON"),
+        SimpleNamespace(completion_text=reply(frame_text=[])),
+    ]
+    result = asyncio.run(watch._analyze_single_segment(
+        str(isolated_board.video), {}, "openai", "video", None, None, offset=0, length=30))
+    assert provider.await_count == 3
+    assert result["mode"] == "frames"
+    assert result["timeline"] == [(8, "坦克转动炮塔")]
+    api.assert_not_called()
+
+
+def test_astrbot_wait_for_timeout_marks_error_and_returns_none():
+    async def scenario():
+        async def never(**kwargs):
+            await asyncio.Event().wait()
+
+        host = SimpleNamespace(config={}, settings=Settings({}),
+                               context=SimpleNamespace(llm_generate=never))
+        vision = Vision(host)
+        vision._vision_timeout_seconds = lambda: 0.01
+        result = await vision._astrbot_multimodal_generate(
+            "video", [{"type": "text", "text": "看这段视频"}])
+        return result, get_call_diagnostic()
+
+    result, detail = asyncio.run(scenario())
+    assert result is None
+    assert detail["error_kind"] == "timeout"
+    assert "秒内没有完成" in detail["reason"]
+
+
+def test_provider_timeout_does_not_retry_direct_read(isolated_board):
+    video_calls = []
+
+    async def dispatch(**kwargs):
+        if kwargs["chat_provider_id"] == "video":
+            video_calls.append(kwargs)
+            await asyncio.Event().wait()
+        return SimpleNamespace(completion_text=reply(frame_text=[]))
+
+    watch, provider, api = make_watch(isolated_board.video, {
+        "VIDEO_VISION_PROVIDER_ID": "video", "VIDEO_VISION_FORMAT": "openai",
+        "IMAGE_VISION_PROVIDER_ID": "images",
+    })
+    provider.side_effect = dispatch
+    watch.vision._vision_timeout_seconds = lambda: 0.01
+    result = asyncio.run(watch._analyze_single_segment(
+        str(isolated_board.video), {}, "openai", "video", None, None, offset=0, length=30))
+    assert len(video_calls) == 1
+    assert provider.await_count == 2
+    assert result["mode"] == "frames"
+    api.assert_not_called()
+
+
+def test_frame_model_timeout_does_not_retry(isolated_board):
+    calls = []
+
+    async def dispatch(**kwargs):
+        calls.append(kwargs["chat_provider_id"])
+        if kwargs["chat_provider_id"] == "images":
+            await asyncio.Event().wait()
+        return SimpleNamespace(completion_text=reply(frame_text=[]))
+
+    watch, provider, api = make_watch(isolated_board.video, {
+        "VIDEO_VISION_PROVIDER_ID": "video", "VIDEO_VISION_FORMAT": "none",
+        "IMAGE_VISION_PROVIDER_ID": "images",
+    })
+    provider.side_effect = dispatch
+    watch.vision._vision_timeout_seconds = lambda: 0.01
+    result = asyncio.run(watch._analyze_single_segment(
+        str(isolated_board.video), {}, "none", "video", None, None, offset=0, length=30))
+    assert result is None
+    assert calls == ["images"]
+    api.assert_not_called()
+
+
+class _APITimeoutError(Exception):
+    pass
+
+
+class _APIConnectionError(Exception):
+    pass
+
+
+@pytest.mark.parametrize("error, expected", [
+    (_APITimeoutError("Request timed out."), "timeout"),
+    (_APIConnectionError("Connection error."), "network"),
+])
+def test_api_network_failures_mark_error_kind(error, expected):
+    async def create(**kwargs):
+        raise error
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+    async def scenario():
+        vision = Vision(SimpleNamespace(config={}, settings=Settings({})))
+        result = await vision._vision_call(client, "model", [{"type": "text", "text": "看这段"}])
+        return result, get_call_diagnostic()
+
+    result, detail = asyncio.run(scenario())
+    assert result is None
+    assert detail["error_kind"] == expected
+    assert detail["rejection"] == "other"

@@ -897,6 +897,7 @@
    }
   ],
   "diagnostic": {
+   "error_kind": "error",
    "provider": "p",
    "reason": "Rejected HTTP 400: video content not support",
    "rejection": "unsupported"

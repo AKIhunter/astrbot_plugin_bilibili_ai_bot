@@ -85,6 +85,25 @@ def classify_vision_rejection(exc):
     return "other"
 
 
+def classify_vision_failure(exc):
+    """把异常归成 timeout / network / error，供调用方决定是否值得重试。
+
+    超时和网络/连接错误重试同一请求只会再等一轮，调用方看到非空 ``error_kind`` 就不再重试；
+    只有空正文、输出截断（表现为 ``invalid_json``）才重试。
+    """
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)):
+        return "timeout"
+    if isinstance(exc, (ConnectionError, aiohttp.ClientConnectionError, aiohttp.ClientPayloadError)):
+        return "network"
+    # openai/httpx 等三方异常没有共同基类：按类名识别 APITimeoutError / APIConnectionError / ConnectError。
+    names = " ".join(cls.__name__.lower() for cls in type(exc).__mro__)
+    if "timeout" in names:
+        return "timeout"
+    if "connection" in names or "connect" in names:
+        return "network"
+    return "error"
+
+
 def _on_host(name):
     return property(lambda self: getattr(self._host, name), lambda self, value: setattr(self._host, name, value))
 
@@ -217,7 +236,8 @@ class Vision:
         except Exception as e:
             reject = classify_vision_rejection(e)
             reason = exception_detail(e, self.config)
-            set_call_diagnostic(reason=reason, model=safe_detail(model, self.config, 100), rejection=reject)
+            set_call_diagnostic(reason=reason, model=safe_detail(model, self.config, 100), rejection=reject,
+                                error_kind=classify_vision_failure(e))
             logger.error(f"[BiliBot] 视觉模型调用失败: {reason}")
             return None
 
@@ -283,11 +303,12 @@ class Vision:
                 return resp.completion_text.strip()
         except asyncio.TimeoutError:
             reason = f"视觉模型 {timeout} 秒内没有完成"
-            set_call_diagnostic(reason=reason, provider=safe_detail(provider_id, self.config, 100))
+            set_call_diagnostic(reason=reason, provider=safe_detail(provider_id, self.config, 100), error_kind="timeout")
             logger.warning(f"[BiliBot] AstrBot 多模态 provider 调用超时：{reason}")
         except Exception as e:
             reject = classify_vision_rejection(e)
             reason = exception_detail(e, self.config)
-            set_call_diagnostic(reason=reason, provider=safe_detail(provider_id, self.config, 100), rejection=reject)
+            set_call_diagnostic(reason=reason, provider=safe_detail(provider_id, self.config, 100), rejection=reject,
+                                error_kind=classify_vision_failure(e))
             logger.warning(f"[BiliBot] AstrBot 多模态 provider 调用失败：{reason}")
         return None

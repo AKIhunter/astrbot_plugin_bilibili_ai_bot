@@ -453,8 +453,21 @@ UP主：{video_info.get('up_name') or video_info.get('owner_name', '未知')}
             return self._configured_vision_route("IMAGE_VISION")
         return None
 
-    _SEGMENT_MAX_TOKENS = 8000
+    _SEGMENT_MAX_TOKENS_FALLBACK = 8000
+    _SEGMENT_MAX_TOKENS_MIN = 1000
+    _SEGMENT_MAX_TOKENS_MAX = 16000
     _WATCH_TEXT_LIMIT = 3500
+
+    def _segment_max_tokens(self):
+        """单段视觉输出上限；配置缺失或不可用时回退 8000。"""
+        try:
+            return self.settings.int(
+                "VISION_SEGMENT_MAX_TOKENS",
+                minimum=self._SEGMENT_MAX_TOKENS_MIN,
+                maximum=self._SEGMENT_MAX_TOKENS_MAX,
+            )
+        except KeyError:
+            return self._SEGMENT_MAX_TOKENS_FALLBACK
 
     async def _analyze_video_media(self, video_info):
         set_call_diagnostic()
@@ -611,9 +624,9 @@ UP主：{video_info.get('up_name') or video_info.get('owner_name', '未知')}
         for candidate in candidates:
             content = self._build_video_content(video_b64, text_prompt, candidate)
             extra = {"system_prompt": system_prompt} if system_prompt else {}
-            result = await self.vision._astrbot_multimodal_generate(provider_id, content, max_tokens=self._SEGMENT_MAX_TOKENS, **extra)
+            result = await self.vision._astrbot_multimodal_generate(provider_id, content, max_tokens=self._segment_max_tokens(), **extra)
             if not result and client and model:
-                result = await self.vision._vision_call(client, model, content, max_tokens=self._SEGMENT_MAX_TOKENS, **extra)
+                result = await self.vision._vision_call(client, model, content, max_tokens=self._segment_max_tokens(), **extra)
             if result:
                 if cache.get(key) != candidate:
                     cache[key] = candidate
@@ -786,13 +799,16 @@ UP主：{video_info.get('up_name') or video_info.get('owner_name', '未知')}
                                 continue
                             media_failure(video_info, "video_model", f"视频模型的记录格式不对: {exc}", self.config)
                             logger.warning(f"[BiliBot] 📹 视频模型记录格式校验不过{label}: {exc}（回复 {len(direct)} 字）")
+                            if str(exc) == "invalid_json":
+                                break  # 重试后仍是 invalid_json：不丢段，继续走宫格/截帧回退
                             return None
                     if direct_invalid_json:
                         media_failure(video_info, "video_model", "视频模型重试后仍未返回可解析内容", self.config)
-                        return None
+                        break  # 第一次 invalid_json、第二次没给出内容：同样继续回退
                     detail = get_call_diagnostic()
                     rejection = detail.get("rejection") or ""
-                    if attempt == 0 and rejection not in {"unavailable", "unsupported", "too_large"}:
+                    # 超时、网络/连接错误重试只会再等一轮；只有空正文和 invalid_json 值得重试。
+                    if attempt == 0 and not detail.get("error_kind") and rejection not in {"unavailable", "unsupported", "too_large"}:
                         logger.warning(f"[BiliBot] 📹 视频模型本次空正文{label}，重试一次")
                         continue
                     break
@@ -840,22 +856,22 @@ UP主：{video_info.get('up_name') or video_info.get('owner_name', '未知')}
                 frame_content.append({"type": "text", "text": f"{frame_prompt}\n\n截图：{'；'.join(notes)}。{subtitle}"})
             if model_text and separate_image_route:
                 comment, extra = None, {}
-            frame_max_tokens = 1500 if storyboard and not model_text else self._SEGMENT_MAX_TOKENS
+            frame_max_tokens = 1500 if storyboard and not model_text else self._segment_max_tokens()
 
             async def _call_frame_model():
                 """同一段的一次视觉调用；重试时复用同一份宫格图和提示词。"""
                 if model_text:
                     if image_route[0] == "provider":
                         return await self.vision._astrbot_multimodal_generate(
-                            image_route[1], frame_content, max_tokens=self._SEGMENT_MAX_TOKENS, **extra)
+                            image_route[1], frame_content, max_tokens=self._segment_max_tokens(), **extra)
                     return await self.vision._vision_call(
                         self.vision._get_image_vision_client(), image_route[2], frame_content,
-                        max_tokens=self._SEGMENT_MAX_TOKENS, **extra)
+                        max_tokens=self._segment_max_tokens(), **extra)
                 result = await self.vision._astrbot_multimodal_generate(
                     provider_id, frame_content, max_tokens=frame_max_tokens, **extra)
                 if not result and client and model:
                     result = await self.vision._vision_call(
-                        client, model, frame_content, max_tokens=self._SEGMENT_MAX_TOKENS, **extra)
+                        client, model, frame_content, max_tokens=self._segment_max_tokens(), **extra)
                 return result
 
             def _parse_frame_model(raw):
@@ -871,7 +887,7 @@ UP主：{video_info.get('up_name') or video_info.get('owner_name', '未知')}
                     detail = get_call_diagnostic()
                     reason = detail.get("reason") or "截帧模型返回空内容"
                     rejection = detail.get("rejection") or ""
-                    if attempt == 0 and rejection not in {"unavailable", "unsupported", "too_large"}:
+                    if attempt == 0 and not detail.get("error_kind") and rejection not in {"unavailable", "unsupported", "too_large"}:
                         logger.warning(f"[BiliBot] 📹 视觉模型第{attempt + 1}次返回空正文{label}，重试一次")
                         continue
                     if not model_text and rejection == "unavailable":

@@ -239,7 +239,8 @@ git clone https://github.com/chenluQwQ/astrbot_plugin_bilibili_ai_bot
 |`VIDEO_VISION_API_KEY`       |可选|视频分析视觉模型 API Key                                                     |
 |`IMAGE_VISION_PROVIDER_ID`   |可选|图片识别优先用 AstrBot 提供商；普通图片失败可退回独立 API，分镜按[分镜规则](docs/storyboard.md)回退|
 |`IMAGE_VISION_API_KEY`       |可选|图片识别视觉模型 API Key                                                     |
-|`VISION_REQUEST_TIMEOUT_SECONDS`|可选|视觉请求单次超时，默认 240 秒；多 API 路由的请求超时要不小于这个值|
+|`VISION_REQUEST_TIMEOUT_SECONDS`|可选|视觉请求单次超时，默认 240 秒；单段输出上限调高时同步调大，多 API 路由的请求超时要不小于这个值|
+|`VISION_SEGMENT_MAX_TOKENS`|可选|单段视觉输出上限，默认 8000，范围 1000–16000|
 |`IMAGE_GEN_BACKEND`          |可选|图片生成后端：`openai` / `novelai`；默认 `openai`                              |
 |`IMAGE_GEN_API_KEY`          |可选|图片生成 API Key；NovelAI 填 Persistent API Token                            |
 |`IMAGE_GEN_API_BASE`         |可选|留空使用后端官方默认地址；也可填写兼容代理地址                                          |
@@ -484,7 +485,7 @@ core/
 
 ## 📜 2.3.4 更新日志
 
-分镜单段输出上限提高到 8000，视觉模型抄录画面文字收紧为每帧最多 2 行 ×80 字；空正文或 JSON 解析失败时同一段重试一次。新增视觉请求单次超时（默认 240 秒）。详见[分镜配置与回退](docs/storyboard.md)和[更新日志](CHANGELOG.md)。
+分镜单段输出上限提高到 8000，并支持 `VISION_SEGMENT_MAX_TOKENS`（1000–16000）调节；视觉模型抄录画面文字收紧为每帧最多 2 行 ×80 字。空正文、截断或 JSON 解析失败时同一段重试一次，超时和网络错误不重试；直读重试后仍解析失败会继续走分镜/截帧回退。新增视觉请求单次超时（默认 240 秒）。详见[分镜配置与回退](docs/storyboard.md)和[更新日志](CHANGELOG.md)。
 
 ## 🚀 第一次使用与兼容性
 

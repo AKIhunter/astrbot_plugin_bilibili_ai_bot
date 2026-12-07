@@ -6,6 +6,7 @@ from typing import Any
 from astrbot.api import logger
 from ._common import _failure, _response
 from ..app import app_of
+from ..local_compat_430 import is_builtin_tool, iter_builtin_tools, mcp_server_name
 
 
 # Only these names are safe Bilibot-side read adapters.  The AstrBot registry
@@ -48,12 +49,9 @@ BILI_COMPOSITE_TOOLS = {"bili_bangumi", "bili_watch_videos"}
 def _tool_origin(plugin: Any, tool: Any) -> tuple[str, str]:
     module_path = str(getattr(tool, "handler_module_path", "") or "")
     manager = app_of(plugin).astrbot_context.get_llm_tool_manager()
-    try:
-        if manager.is_builtin_tool(tool.name):
-            return "builtin", "AstrBot Core"
-    except Exception:
-        pass
-    server_name = getattr(tool, "mcp_server_name", "")
+    if is_builtin_tool(manager, tool.name):
+        return "builtin", "AstrBot Core"
+    server_name = mcp_server_name(tool)
     if server_name:
         return "mcp", str(server_name)
     try:
@@ -71,12 +69,9 @@ async def handle_available_tools(plugin: Any):
     try:
         manager = app_of(plugin).astrbot_context.get_llm_tool_manager()
         registered = list(getattr(manager, "func_list", []) or [])
-        try:
-            for tool in manager.iter_builtin_tools():
-                if not any(getattr(item, "name", None) == getattr(tool, "name", None) for item in registered):
-                    registered.append(tool)
-        except Exception:
-            pass
+        for tool in iter_builtin_tools(manager):
+            if not any(getattr(item, "name", None) == getattr(tool, "name", None) for item in registered):
+                registered.append(tool)
         result = []
         seen = set()
         for tool in registered:

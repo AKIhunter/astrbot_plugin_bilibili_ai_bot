@@ -118,13 +118,23 @@ class VideoEvaluate(HostView):
         started = time.monotonic()
         set_call_diagnostic()
         try:
-            return await self._evaluate_video_inner(video_info, video_description)
+            evaluation = await self._evaluate_video_inner(video_info, video_description)
         except Exception as exc:
             reason = exception_detail(exc, self.config)
             evaluation_failure(video_info, "evaluation_exception", reason, self.config,
                                elapsed=time.monotonic() - started)
             logger.warning(f"[BiliBot] 评价准备失败: {reason}")
             return None
+        if evaluation:
+            # 插件内部动作不会自动上 AstrBot 总线；看片评价主动报给 LE。
+            # 只投递后台任务，发送失败不影响评价、LM 写入或主流程。
+            try:
+                from ..server_ext import livingemotion_bridge
+                livingemotion_bridge.report_video_evaluated(
+                    self._host, evaluation, video_info)
+            except Exception as exc:
+                logger.debug(f"[BiliBot] LE 事件投递跳过: {exc}")
+        return evaluation
 
     async def _evaluate_video_inner(self, video_info, video_description):
         video_info.pop("_evaluation_diagnostic", None)

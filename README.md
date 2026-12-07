@@ -4,7 +4,7 @@
 
 ![BiliBot](.github/img/Banner.png)
 
-[![版本 2.3.4](https://img.shields.io/badge/version-2.3.4-blue)](CHANGELOG.md)
+[![版本 2.3.5](https://img.shields.io/badge/version-2.3.5-blue)](CHANGELOG.md)
 
 </div>
 
@@ -483,9 +483,9 @@ core/
 - 修改本插件并通过网络向他人提供服务（例如部署成公开 Bot）时，需要向使用者提供修改后的完整源代码。
 - `assets/fonts/` 中的字体按其自带的 [SIL Open Font License](assets/fonts/OFL.txt) 授权。
 
-## 📜 2.3.4 更新日志
+## 📜 2.3.5 更新日志
 
-分镜单段输出上限提高到 8000，并支持 `VISION_SEGMENT_MAX_TOKENS`（1000–16000）调节；视觉模型抄录画面文字收紧为每帧最多 2 行 ×80 字。空正文、截断或 JSON 解析失败时同一段重试一次，超时和网络错误不重试；直读重试后仍解析失败会继续走分镜/截帧回退。新增视觉请求单次超时（默认 240 秒）。详见[分镜配置与回退](docs/storyboard.md)和[更新日志](CHANGELOG.md)。
+适配 AstrBot 4.30 的 cron 唤醒、内置工具注册表和 MCP 工具名；视频评价完成后向 LivingEmotion 上报 `video_evaluated` 事件，LE 未安装或发送失败不影响看片评价与记忆写入。详见[更新日志](CHANGELOG.md)。
 
 ## 🚀 第一次使用与兼容性
 

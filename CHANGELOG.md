@@ -1,3 +1,10 @@
+## 2.3.5 - 2026-12-08
+
+### 🔧 改进
+
+- 适配 AstrBot 4.30：cron 唤醒按 `AgentWakeupEvent` 处理，内置工具注册表接口缺失时安全回退，MCP 工具名兼容 `mcp__<server>__<tool>`；4.29 行为不变。
+- 视频评价完成后向 LivingEmotion 上报 `video_evaluated` 事件，评分换算为 joy/disappointment/interaction 与强度；LE 未安装、能力不匹配或发送失败只记 debug，不影响评价、LivingMemory 写入和主流程。
+
 ## 2.3.4 - 2026-12-02
 
 ### 🔧 改进

@@ -4,7 +4,7 @@
 
 ![BiliBot](.github/img/Banner.png)
 
-[![版本 2.3.5](https://img.shields.io/badge/version-2.3.5-blue)](CHANGELOG.md)
+[![版本 2.3.6](https://img.shields.io/badge/version-2.3.6-blue)](CHANGELOG.md)
 
 </div>
 
@@ -493,6 +493,10 @@ core/
 
 - 修改本插件并通过网络向他人提供服务（例如部署成公开 Bot）时，需要向使用者提供修改后的完整源代码。
 - `assets/fonts/` 中的字体按其自带的 [SIL Open Font License](assets/fonts/OFL.txt) 授权。
+
+## 📜 2.3.6 更新日志
+
+修复视频下载链路：同一 BV 只下载一次，避免并发写坏临时文件；直连 CDN 增加连接超时和重试，线路不通时更快回退；失败会清理半截文件。字幕/标题兜底保留，但摘要失败时优先使用原始字幕，无字幕时不再把标题/简介兜底当成内容分析成功。详见[更新日志](CHANGELOG.md)。
 
 ## 📜 2.3.5 更新日志
 

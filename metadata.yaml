@@ -8,7 +8,7 @@ short_desc: 在 B 站回复互动、主动看片并维护角色记忆。
 help: >-
   在 AstrBot 插件配置中绑定 B 站账号并选择模型；
   用 /bili登录 扫码登录，用 /bili状态 查看运行状态，用 /bili解析 分析视频链接。
-version: 2.3.5
+version: 2.3.6
 author: chenluQwQ,claude
 repo: https://github.com/AKIhunter/astrbot_plugin_bilibili_ai_bot
 social_link: https://github.com/AKIhunter

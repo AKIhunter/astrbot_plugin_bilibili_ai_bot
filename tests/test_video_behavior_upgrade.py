@@ -488,5 +488,29 @@ class ShareRedirectTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(ShareLinks._is_allowed_share_host(url))
 
 
+class SummaryFallbackTests(unittest.IsolatedAsyncioTestCase):
+    async def test_summary_failure_uses_raw_subtitles(self):
+        bot = Bot()
+        bot._summary_llm_call = AsyncMock(return_value="")
+        bot._llm_call = AsyncMock(return_value="")
+        info = {"bvid": BV, "title": "木工抽屉", "up_name": "工匠", "analysis_basis": "subtitles"}
+        text = await bot.video_watch._analyze_video_text(
+            info, joint={"subtitle": "\n候选字幕内容：先切木料，再做榫卯。", "extra": "", "joint_hint": ""}
+        )
+        self.assertIn("先切木料，再做榫卯", text)
+        self.assertEqual(info["analysis_basis"], "subtitles")
+
+    async def test_summary_failure_without_subtitles_downgrades_to_metadata(self):
+        bot = Bot()
+        bot._summary_llm_call = AsyncMock(return_value="")
+        bot._llm_call = AsyncMock(return_value="")
+        info = {"bvid": BV, "title": "木工抽屉", "up_name": "工匠", "analysis_basis": "subtitles"}
+        text = await bot.video_watch._analyze_video_text(
+            info, joint={"subtitle": "", "extra": "", "joint_hint": ""}
+        )
+        self.assertIn("视频《木工抽屉》", text)
+        self.assertEqual(info["analysis_basis"], "metadata")
+
+
 if __name__ == "__main__":
     unittest.main()

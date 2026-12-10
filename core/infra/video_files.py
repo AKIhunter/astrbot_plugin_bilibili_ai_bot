@@ -33,6 +33,8 @@ def _yt_dlp_error(stderr):
 class VideoFiles:
     def __init__(self, host):
         self._host = host
+        # 同一个 BV 只允许一个下载任务，避免并发写同一个 .part/.mp4。
+        self._download_locks: dict[tuple[str, str], asyncio.Lock] = {}
 
     @property
     def config(self):
@@ -118,6 +120,22 @@ class VideoFiles:
         return candidates[0][2]
 
     async def _download_video(self, bvid, max_height=480, *, output_dir=None, duration=None):
+        """同一个 BV 串行下载：并发调用等前一个完成，后来者直接复用文件。"""
+        download_dir = output_dir or TEMP_VIDEO_DIR
+        lock_key = (str(bvid), os.path.abspath(download_dir))
+        lock = self._download_locks.setdefault(lock_key, asyncio.Lock())
+        async with lock:
+            cached = self._pick_downloaded_video_file(bvid, output_dir=output_dir)
+            if cached:
+                logger.info(
+                    f"[BiliBot] 视频已存在，跳过重复下载({bvid}): {os.path.basename(cached)}"
+                )
+                return cached
+            return await self._download_video_locked(
+                bvid, max_height, output_dir=output_dir, duration=duration,
+            )
+
+    async def _download_video_locked(self, bvid, max_height=480, *, output_dir=None, duration=None):
         set_call_diagnostic()
         timeout = self._video_download_timeout(duration)
         download_dir = output_dir or TEMP_VIDEO_DIR
@@ -147,6 +165,7 @@ class VideoFiles:
             return None
 
         last_err = ""
+        downloaded_path = None
         try:
             # 先探一次 CDN 线路：原线路在这台机器上不通时直接改走可达镜像，
             # 省掉在死线路上反复等超时。这一步失败不影响后面的直连回退链。
@@ -158,6 +177,7 @@ class VideoFiles:
                 logger.info(f"[BiliBot] CDN 线路探测失败({bvid})，按原逻辑下载: {exception_detail(exc, self.config)[:120]}")
                 mirrored = None
             if mirrored:
+                downloaded_path = mirrored
                 return mirrored
 
             formats = self._format_fallbacks(max_height)
@@ -177,6 +197,9 @@ class VideoFiles:
                     "--cookies", cookie_file,
                     "--add-header", "Referer: https://www.bilibili.com",
                     "--limit-rate", "2M",
+                    # CDN 线路坏掉时尽快失败，避免一个死域名把整次下载拖到格式超时。
+                    "--socket-timeout", "15",
+                    "--retries", "2",
                     *proxy_args,
                     f"https://www.bilibili.com/video/{bvid}",
                     timeout=timeout,
@@ -184,26 +207,30 @@ class VideoFiles:
                 if code == 0:
                     fp = self._pick_downloaded_video_file(bvid, output_dir=output_dir) if output_dir else self._pick_downloaded_video_file(bvid)
                     if fp:
+                        downloaded_path = fp
                         logger.info(f"[BiliBot] 视频下载成功({bvid})，格式: {fmt}，文件: {os.path.basename(fp)}")
                         return fp
                     last_err = "yt-dlp 成功退出，但没有产出可发送的视频文件（可能只下载到音频）"
                     next_step = "尝试下一个格式" if format_index < total_formats else "已无后续格式"
-                    logger.info(f"[BiliBot] {last_err}({bvid})，{next_step}")
+                    logger.warning(f"[BiliBot] {last_err}({bvid})，{next_step}")
                     continue
                 if code == 124:
                     last_err = f"下载超时（等了 {timeout} 秒）"
                     if timeout > self._VIDEO_DOWNLOAD_FORMAT_TIMEOUT:
                         # 长视频已经等够久了，换格式只会从头再下一遍。
-                        logger.info(f"[BiliBot] {last_err}({bvid})，不再尝试其他格式")
+                        logger.warning(f"[BiliBot] {last_err}({bvid})，不再尝试其他格式")
                         break
                     continue
                 last_err = _yt_dlp_error(redact_proxy_error(stderr, self.config))[:200] if stderr else "unknown error"
                 next_step = "尝试下一个格式" if format_index < total_formats else "已无后续格式"
-                logger.info(
+                logger.warning(
                     f"[BiliBot] 格式 {format_index}/{total_formats} 下载失败({bvid})，"
-                    f"{next_step}: {last_err[:80]}"
+                    f"{next_step}: {last_err[:120]}"
                 )
         finally:
+            if not downloaded_path:
+                # 全部格式失败或中途异常：清掉半截文件，下一次从头下。
+                self._cleanup_partial_downloads(bvid, output_dir=output_dir)
             try:
                 os.remove(cookie_file)
             except OSError:
@@ -286,6 +313,7 @@ class VideoFiles:
                 if host and host not in hosts:
                     hosts.append(host)
             if not hosts:
+                logger.warning(f"[BiliBot] CDN 探测未拿到候选主机({bvid})，改走直连下载")
                 return None
             # 先看原线路，全不可达才看镜像：避免把本来通的线路也换掉。
             reachable = await self._reachable_cdn_host(hosts)
@@ -293,7 +321,11 @@ class VideoFiles:
                 reachable = await self._reachable_cdn_host(
                     [host for host in self._CDN_MIRROR_HOSTS if host not in hosts]
                 )
-            if not reachable or reachable in hosts:
+            if not reachable:
+                logger.warning(f"[BiliBot] 所有 CDN 主机都不可达({bvid})，改走直连下载")
+                return None
+            if reachable in hosts:
+                logger.info(f"[BiliBot] CDN 原线路可达({bvid}): {reachable}")
                 return None
             changed = 0
             for item in entries:
@@ -310,6 +342,7 @@ class VideoFiles:
                         fragment["url"] = self._swap_cdn_host(value, reachable)
                         changed += 1
             if not changed:
+                logger.warning(f"[BiliBot] CDN 候选主机 {reachable} 未替换到任何视频地址({bvid})")
                 return None
             with open(info_file, "w", encoding="utf-8") as handle:
                 json.dump(info, handle, ensure_ascii=False)

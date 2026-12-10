@@ -411,6 +411,11 @@ class VideoWatch(HostView):
             if media_result:
                 video_info["analysis_basis"] = "video_media"
                 return media_result
+            reason = get_call_diagnostic().get("reason") or "未取得可用视频画面"
+            logger.warning(
+                f"[BiliBot] 视频画面分析不可用({video_info.get('bvid', '')})，"
+                f"改走字幕/标题兜底: {reason}"
+            )
         if joint is None:
             joint = await self._build_joint_context(video_info)
         if not joint.get("subtitle"):
@@ -432,6 +437,18 @@ UP主：{video_info.get('up_name') or video_info.get('owner_name', '未知')}
         fallback = f"视频《{video_info.get('title', '未知')}》，UP主：{video_info.get('up_name') or video_info.get('owner_name', '未知')}"
         if not result:
             media_failure(video_info, "summary", get_call_diagnostic().get("reason") or "总结模型返回空内容，使用标题兜底", self.config)
+            subtitle = str(joint.get("subtitle") or "").strip()
+            if subtitle:
+                if subtitle.startswith("候选字幕内容："):
+                    subtitle = subtitle[len("候选字幕内容："):].strip()
+                logger.warning(
+                    f"[BiliBot] 视频摘要失败({video_info.get('bvid', '')})，改用原始字幕作为分析材料"
+                )
+                return self._clip_media_text(subtitle, 1600)
+            logger.warning(
+                f"[BiliBot] 视频摘要失败({video_info.get('bvid', '')})，且无可用字幕，仅保留标题/简介兜底"
+            )
+            video_info["analysis_basis"] = "metadata"
         return self._clip_media_text(result or fallback, 1600)
 
     def video_route(self):

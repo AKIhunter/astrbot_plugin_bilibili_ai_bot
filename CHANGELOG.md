@@ -1,3 +1,11 @@
+## 2.3.5 - 2026-12-08
+
+### 🔧 改进
+
+- 适配 AstrBot 4.30：cron 唤醒按 `AgentWakeupEvent` 处理，内置工具注册表接口缺失时安全回退，MCP 工具名兼容 `mcp__<server>__<tool>`；4.29 行为不变。
+- 视频评价完成后向 LivingEmotion（按 LE 0.14.8 的 Event API v1 对接）上报 `video_evaluated` 事件：`producer=bilibot`、`actor_role=bot`，评分换算为 `joy`（≥ 7.5）、`disappointment`（≤ 3.5）或 `interaction`，`confidence` 0.2–1.0，`body` 只带视频标题和分数。LE 未安装、能力或版本不匹配、1 秒内未响应、发送失败只记 debug，不影响评价、LivingMemory 写入和主流程；重复提交由 LE 返回 `duplicate`，BiliBot 不补发。
+- 账号登录方式不变：`/bili登录` 扫码后发 `/bili确认`，`SESSDATA`、`BILI_JCT`、`DEDE_USER_ID`、`REFRESH_TOKEN` 自动填入并定期刷新。
+
 ## 2.3.4 - 2026-12-02
 
 ### 🔧 改进

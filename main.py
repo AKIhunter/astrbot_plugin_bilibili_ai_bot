@@ -12,6 +12,7 @@ from astrbot.api.provider import ProviderRequest
 from .core import commands
 from .core.assembly import assemble
 from .core.config import PLUGIN_VERSION
+from .core.local_compat_430 import is_cron_wakeup
 from .core.settings import SettingsAccessor
 
 _ACTIVE_BILIBOT = None
@@ -52,11 +53,18 @@ class BiliBiliBot(Star):
     # ===== QQ命令（实现在 core/commands/）=====
     @filter.event_message_type(filter.EventMessageType.GROUP_MESSAGE, priority=850)
     async def on_group_bili_share(self, event: AstrMessageEvent):
+        # 4.30 的 cron 唤醒会以群聊消息形态进入插件，不当作 B站分享解析。
+        if is_cron_wakeup(event):
+            return
         async for result in self.app.handle_share(event, trigger_mode="auto"):
             yield result
 
     @filter.event_message_type(filter.EventMessageType.PRIVATE_MESSAGE, priority=850)
     async def on_private_bili_share(self, event: AstrMessageEvent):
+        # 4.30 的 cron 唤醒会以私聊消息形态进入插件；这里也不能 stop_event，
+        # 否则会截断宿主的定时任务。
+        if is_cron_wakeup(event):
+            return
         handled = False
         async for result in self.app.handle_share(event, trigger_mode="auto"):
             handled = True

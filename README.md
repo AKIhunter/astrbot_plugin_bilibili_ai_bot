@@ -94,7 +94,7 @@ Bot 可在聊天中通过自然语言触发以下能力，工具结果回到 LLM
 - **模型连续失败自动暂停** — 单次调用不叠加重试；连续 5 次失败后默认暂停 2 分钟，之后先试一次，成功才恢复
 - **基础防注入** — 对可疑 prompt 注入内容做检测、记录和安全包裹
 - **写结果保护** — 评论、私信、动态及互动请求超时或中断时保留“发送结果未知”，不把它当失败盲目重试；拉黑、解黑和危险私信处理也区分真实成功、失败与结果未知
-- **Cookie 自动刷新** — 定期检查 + 自动刷新，支持扫码登录
+- **扫码登录与 Cookie 自动刷新** — 发 `/bili登录` 扫码，`/bili确认` 后自动填入 `SESSDATA`、`BILI_JCT`、`DEDE_USER_ID`、`REFRESH_TOKEN`；之后定期检查并自动刷新
 - **拉黑管理** — 手动 / 自动拉黑，黑名单用户不调 LLM 不花钱
 - **恶意告警** — B站评论区有人攻击 Bot 时，用人设口吻通过 QQ 私信通知主人，主人可直接回复决定是否拉黑（v1.1.31 新增）
 - **视频直读多格式兼容** — 视频分析支持 Gemini / Qwen 两种接口格式，用户自选（v1.1.31 新增）
@@ -408,6 +408,17 @@ git clone https://github.com/chenluQwQ/astrbot_plugin_bilibili_ai_bot
 - **账号**、**基础设置**：登录和主人身份；人设和模型、记忆向量、视觉模型、联网搜索、日报周报等不常改的设置。不常用的项折在每组下面的「高级设置」里
 - **全部配置**：所有配置按功能分类，主要功能在前、模型和系统设置在后，能搜。AstrBot 自带的配置页也是同样的顺序
 
+## 🔗 与 LivingEmotion 对接
+
+从 2.3.5 起，主动看视频完成评价后，BiliBot 会向同一 AstrBot 实例里的 [LivingEmotion](https://github.com/AKIhunter/astrbot_plugin_livingemotion)（LE）上报一条极简 `video_evaluated` 事件，让这次观看计入 Bot 的情绪。对接按 LE 0.14.8 的 Event API v1 实现。
+
+- **上报内容**：`producer=bilibot`、`event_type=video_evaluated`、`actor_role=bot`；评分换算为 `joy`（≥ 7.5）、`disappointment`（≤ 3.5）或 `interaction`，`confidence` 在 0.2–1.0；`body` 是一句「看完B站视频《标题》，评分 x.x/10」，不包含字幕、评论正文或凭据。
+- **对接条件**：LE 已安装并启用，`get_capabilities` 返回 `api_version=1`、`ingest_event` 和 `resolve_producer_context`，并支持 `private` 场景；不满足时直接跳过，不降级调用其他接口。
+- **失败边界**：LE 未安装、未启用、能力或版本不匹配、1 秒内未响应、`ingest_event` 返回非 `accepted` / `duplicate`，都只写 debug 日志；上报在后台任务里执行，不等待、不重试，不影响视频评价、LivingMemory 写入和看片主流程。
+- **重复提交**：同一 `producer + context + account_id + source_id + event_type` 由 LE 返回 `duplicate`，BiliBot 不补发。
+
+账号登录与这里无关，仍使用 `/bili登录` 扫码、`/bili确认` 完成，四个 Cookie 自动填入并定期刷新。
+
 ## 🧱 代码结构
 
 想改代码或写扩展的话，先看这里：
@@ -485,7 +496,7 @@ core/
 
 ## 📜 2.3.5 更新日志
 
-适配 AstrBot 4.30 的 cron 唤醒、内置工具注册表和 MCP 工具名；视频评价完成后向 LivingEmotion 上报 `video_evaluated` 事件，LE 未安装或发送失败不影响看片评价与记忆写入。详见[更新日志](CHANGELOG.md)。
+适配 AstrBot 4.30 的 cron 唤醒、内置工具注册表和 MCP 工具名；视频评价完成后按 LE 0.14.8 的 Event API v1 向 LivingEmotion 上报 `video_evaluated` 事件（评分换算 `joy` / `disappointment` / `interaction`），LE 未安装、版本不匹配或发送失败不影响看片评价与记忆写入。账号侧继续使用 `/bili登录` 扫码登录。详见[更新日志](CHANGELOG.md)和[与 LivingEmotion 对接](#-与-livingemotion-对接)。
 
 ## 🚀 第一次使用与兼容性
 
